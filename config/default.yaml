@@ -1,0 +1,3 @@
+# Default configuration for nginx-config-gen
+version: "1.0"
+environment: development
