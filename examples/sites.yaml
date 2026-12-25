@@ -1,0 +1,33 @@
+# nginx_version: "1.24.0"   # needed for nginx older than 1.25.1
+
+sites:
+  - domain: api.example.com
+    type: proxy
+    upstream: http://127.0.0.1:8080
+    max_body_size: 20m
+    ssl:
+      provider: letsencrypt
+      email: admin@example.com
+    headers:
+      X-Frame-Options: DENY
+      X-Content-Type-Options: nosniff
+    rate_limit:
+      zone: api
+      rate: 100r/m
+
+  - domain: app.example.com
+    aliases: [www.app.example.com]
+    type: php
+    root: /var/www/app/current/public
+    php_socket: /var/run/php/php8.3-fpm.sock
+    ssl:
+      cert: /etc/ssl/certs/app.crt
+      key: /etc/ssl/private/app.key
+
+  - domain: static.example.com
+    type: static
+    root: /var/www/static
+    cache_max_age: 30d
+    ssl:
+      provider: letsencrypt
+      email: admin@example.com
