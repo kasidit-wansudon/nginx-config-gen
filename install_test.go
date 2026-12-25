@@ -38,6 +38,10 @@ func TestPlanLeavesForeignFilesAlone(t *testing.T) {
 	if err := Write(changes); err != nil {
 		t.Fatal(err)
 	}
+	// nginx may run as another user than the one who writes.
+	if info, err := os.Stat(filepath.Join(dir, "a.example.com.conf")); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("mode of a new file: %v, %v", info, err)
+	}
 	if again, err := c.Plan(dir, files); err != nil || len(again) != 0 {
 		t.Errorf("second run: %v, %v", again, err)
 	}

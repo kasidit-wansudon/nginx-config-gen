@@ -195,6 +195,26 @@ sites:
 	}
 }
 
+func TestProxyToHTTPS(t *testing.T) {
+	names := make(chan string, 1)
+	app := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { names <- r.TLS.ServerName }))
+	app.StartTLS()
+	defer app.Close()
+	upstream := strings.Replace(app.URL, "127.0.0.1", "localhost", 1)
+	s := start(t, mustLoad(t, "sites:\n  - {domain: a.example.com, type: proxy, upstream: "+upstream+", max_body_size: 1k}\n"))
+	res, _ := s.get("http://a.example.com/")
+	if got := res.Header.Get("Server"); res.StatusCode != 200 || got != "nginx" {
+		t.Fatalf("status %d, Server %q, want it without a version", res.StatusCode, got)
+	}
+	if name := <-names; name != "localhost" { // servers with many certificates need it
+		t.Errorf("the upstream was asked for the name %q", name)
+	}
+	req, _ := http.NewRequest("POST", "http://a.example.com/", strings.NewReader(strings.Repeat("x", 1025)))
+	if res, err := s.client.Do(req); err != nil || res.StatusCode != 413 {
+		t.Errorf("a body over the limit: %v, %v", res, err)
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	s := start(t, mustLoad(t, `
 sites:
@@ -266,10 +286,11 @@ func TestPHP(t *testing.T) {
 	go func() {
 		_ = fcgi.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			env := fcgi.ProcessEnv(r)
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 			fmt.Fprintf(w, "%s|%s|%s", env["SCRIPT_FILENAME"], r.URL.RawQuery, r.Header.Get("Proxy"))
 		}))
 	}()
-	s := start(t, mustLoad(t, "sites:\n  - {domain: a.example.com, type: php, root: "+dir+"/current/public, php_socket: "+socket+"}\n"))
+	s := start(t, mustLoad(t, "sites:\n  - {domain: a.example.com, type: php, root: "+dir+"/current/public, php_socket: "+socket+", headers: {X-Frame-Options: DENY}}\n"))
 	s.dir = dir
 	s.write("releases/7/public/index.php", "")
 	s.write("releases/7/public/admin/tool.php", "")
@@ -288,6 +309,9 @@ func TestPHP(t *testing.T) {
 		if _, body := s.get("http://a.example.com"+url, "Proxy", "http://evil"); body != want {
 			t.Errorf("%s ran %q, want %q", url, body, want)
 		}
+	}
+	if res, _ := s.get("http://a.example.com/"); strings.Join(res.Header.Values("X-Frame-Options"), ",") != "DENY" {
+		t.Errorf("X-Frame-Options = %q, want only the configured one", res.Header.Values("X-Frame-Options"))
 	}
 	s.status("http://a.example.com/upload.jpg/x.php", 404)
 	s.status("http://a.example.com/none.php", 404)
@@ -323,6 +347,18 @@ func TestFirstCertificate(t *testing.T) {
 	}
 
 	token.write("live/a.example.com/fullchain.pem", "now it exists")
+	if os.Getuid() != 0 { // root sees everything
+		live := filepath.Join(work, "live")
+		if err := os.Chmod(live, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.RenderHere(); err == nil || !strings.Contains(err.Error(), "as root") {
+			t.Errorf("a certificate directory that cannot be read: %v", err)
+		}
+		if err := os.Chmod(live, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Apply(t.Context(), s.nginx, s.plan(c)); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +366,7 @@ func TestFirstCertificate(t *testing.T) {
 	if _, body := s.get("http://a.example.com/.well-known/acme-challenge/token"); body != "answer" {
 		t.Errorf("challenge at the renewal: %q", body)
 	}
-	if got, want := c.Certbot(c.Sites[0]), "certbot certonly --webroot -w '"+work+"/acme' --cert-name a.example.com -m a@example.com -d a.example.com -d b.example.com"; !strings.HasPrefix(got, want) {
+	if got, want := c.Certbot(c.Sites[0]), "mkdir -p '"+work+"/acme' && certbot certonly --webroot -w '"+work+"/acme' --cert-name a.example.com -m a@example.com -d a.example.com -d b.example.com"; !strings.HasPrefix(got, want) {
 		t.Errorf("certbot command\n got %s\nwant %s", got, want)
 	}
 }
@@ -370,8 +406,42 @@ func TestApplyPutsEverythingBack(t *testing.T) {
 
 	s.write("sites/zz-by-hand.conf", "oops;")
 	err = Apply(t.Context(), s.nginx, s.plan(mustLoad(t, good+"  - {domain: c.example.com, type: static, root: /var/empty}\n")))
-	if err == nil || !strings.Contains(err.Error(), "already broken") {
+	if err == nil || !strings.Contains(err.Error(), "had already refused") {
 		t.Errorf("somebody else's mistake: %v", err)
+	}
+	if after := snapshot(t, sites); strings.Contains(after, "c.example.com") {
+		t.Errorf("a file of the refused configuration stays:\n%s", after)
+	}
+	if err := os.Remove(filepath.Join(sites, "zz-by-hand.conf")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A site that nginx refuses today can be repaired with apply.
+	if err := Write(s.plan(bad)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(t.Context(), s.nginx, s.plan(mustLoad(t, good))); err != nil {
+		t.Errorf("the repair was refused: %v", err)
+	}
+	if after := snapshot(t, sites); after != before {
+		t.Errorf("before\n%s\nafter the repair\n%s", before, after)
+	}
+}
+
+func TestWhatNginxSaysIsPassedOn(t *testing.T) {
+	fake := filepath.Join(t.TempDir(), "nginx")
+	for answer, want := range map[string]string{
+		"echo 'nginx: [warn] conflicting server name'; echo noise": "nginx: [warn] conflicting server name\n",
+		`echo 'unknown directive "http2"'; exit 1`:                 "older than 1.25.1",
+	} {
+		if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+answer+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var warnings strings.Builder
+		err := mustLoad(t, site()).Test(t.Context(), Nginx{Binary: fake, Warnings: &warnings})
+		if got := warnings.String(); got != want && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("%s: warnings %q, error %v", answer, got, err)
+		}
 	}
 }
 

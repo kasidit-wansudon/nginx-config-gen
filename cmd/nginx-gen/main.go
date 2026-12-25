@@ -160,8 +160,8 @@ func install(ctx context.Context, command, file, output string, nginx nginxgen.N
 	list(stdout, changes)
 	for _, s := range c.Sites {
 		if c.WaitingForCertificate(s) {
-			fmt.Fprintf(stdout, "\n%s has no certificate yet and answers only the ACME challenge. Run this, then apply again:\n  mkdir -p '%s' && %s\n",
-				s.Domain, c.ACMERoot, c.Certbot(s))
+			fmt.Fprintf(stdout, "\n%s has no certificate yet and answers only the ACME challenge. Run this, then apply again:\n  %s\n",
+				s.Domain, c.Certbot(s))
 		}
 	}
 	return nil

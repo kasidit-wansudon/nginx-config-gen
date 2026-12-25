@@ -23,11 +23,11 @@ nginx-gen generate --dry-run              # print the files
 On the server:
 
 ```bash
-nginx-gen diff  --output /etc/nginx/conf.d       # what would change
+sudo nginx-gen diff  --output /etc/nginx/conf.d  # what would change
 sudo nginx-gen apply --output /etc/nginx/conf.d  # write, test, reload
 ```
 
-The directory must be one that your `nginx.conf` includes with `*.conf`.
+The directory must be one that your `nginx.conf` includes with `*.conf`. `diff` needs root only to look for Let's Encrypt certificates, whose directory is closed to others.
 
 ## sites.yaml
 
@@ -80,7 +80,7 @@ Unknown keys, a domain used twice, a limit zone used twice or an option that has
 
 All take `--config FILE` (default `sites.yaml`). Exit code 2 is an error.
 
-Each file starts with a line that says which YAML file it came from. Only files with that line are ever replaced, or removed when their site is gone from the YAML file. A file you wrote by hand is never touched.
+Each file starts with a line that says which YAML file it came from. Only files with that line are ever replaced, or removed when their site is gone from the YAML file. A file you wrote by hand is never touched. Several YAML files can share a directory if their names differ.
 
 ## The first certificate
 
@@ -99,6 +99,8 @@ This tool does not call certbot itself.
 ## Limits
 
 - One upstream per site: no load balancing, no WebSocket upgrade, no extra locations or raw snippets.
+- nginx looks up the host name of an upstream when it loads the file. A name that resolves only on the server makes `validate` fail elsewhere.
+- No default server: a request for an unknown host name gets the first site that nginx has read.
 - The certificate of an `https://` upstream is not verified, which is the default of nginx.
 - `apply` was tested against nginx 1.27 on macOS, not as root and not on ports 80 and 443. The syntax for older versions follows the nginx documentation; no such version was run.
 - For Let's Encrypt there is a test of the challenge path and of the switch to HTTPS, but no real certificate was requested.

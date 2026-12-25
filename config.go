@@ -70,8 +70,12 @@ func Load(file string) (*Config, error) {
 	}
 	defer f.Close()
 	c := &Config{}
-	if err := yaml.NewDecoder(f, yaml.Strict()).Decode(c); err != nil && !errors.Is(err, io.EOF) { // an empty file has no sites
+	documents := yaml.NewDecoder(f, yaml.Strict())
+	if err := documents.Decode(c); err != nil && !errors.Is(err, io.EOF) { // an empty file has no sites
 		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if err := documents.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: only one YAML document is allowed, there is something after ---", file)
 	}
 	c.source = oneLine(filepath.Base(file))
 	c.LetsEncryptDir = cmp.Or(c.LetsEncryptDir, "/etc/letsencrypt/live")
@@ -239,7 +243,7 @@ func (s *Site) checkUpstream() error {
 		return fmt.Errorf("%q is not a plain URL", s.Upstream)
 	case u.Scheme != "http" && u.Scheme != "https", u.Host == "", strings.HasPrefix(u.Host, ":"):
 		return fmt.Errorf("%q must look like http://127.0.0.1:8080", s.Upstream)
-	case strings.HasPrefix(u.Host, "unix"):
+	case strings.HasPrefix(u.Host, "unix:"):
 		if u.Host != "unix:" || strings.Contains(u.Path, ":") || badPath(u.Path) != "" {
 			return fmt.Errorf("%q must look like http://unix:/run/app.sock", s.Upstream)
 		}

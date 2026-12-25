@@ -35,6 +35,7 @@ func TestMistakesAreNamed(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"empty file":             {"", "sites: is empty"},
 		"misspelled key":         {site("rate_limits: {zone: a, rate: 1r/s}"), "rate_limits"},
+		"second document":        {site() + "---\n" + site(), "only one YAML document"},
 		"key set twice":          {site("type: php"), "type"},
 		"unknown type":           {"sites:\n  - {domain: a.example.com, type: node}", "type must be"},
 		"no domain":              {"sites:\n  - {type: static, root: /srv}", "site 1:"},
@@ -76,6 +77,29 @@ func TestAllMistakesAtOnce(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is missing in: %v", want, err)
 		}
+	}
+}
+
+func TestFileNamesAndAddresses(t *testing.T) {
+	c := mustLoad(t, `
+ipv6: true
+acme_root: /srv/bob's
+sites:
+  - {domain: "*.example.com", type: static, root: /srv, ssl: {cert: /a, key: /b}}
+  - {domain: a.example.org, type: proxy, upstream: "http://unixhost:80", ssl: {provider: letsencrypt, email: a@b.co}}
+`)
+	files, err := c.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := files["_wildcard.example.com.conf"] // a * in the name would be read as a pattern
+	for _, want := range []string{"listen [::]:80;", "listen [::]:443 ssl;", "server_name *.example.com;"} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("%q is missing in:\n%s", want, conf)
+		}
+	}
+	if got := c.Certbot(c.Sites[1]); !strings.HasPrefix(got, `mkdir -p '/srv/bob'\''s' && certbot certonly --webroot -w '/srv/bob'\''s' `) {
+		t.Errorf("not safe to paste into a shell: %s", got)
 	}
 }
 
