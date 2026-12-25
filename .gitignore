@@ -1,7 +1,5 @@
-*.env
-.env*
-*.tfstate
-*.tfstate.backup
-.terraform/
-__pycache__/
-*.log
+/nginx-gen
+*.test
+*.out
+.env
+!go.sum

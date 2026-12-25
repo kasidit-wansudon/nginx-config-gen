@@ -1,0 +1,26 @@
+{{ define "locations" }}
+    root {{ quote .Site.Root }};
+    index index.php index.html;
+
+    # First, so that /.git/hook.php does not reach the PHP block.
+    location ~ /\.(?!well-known/) {
+        return 404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404; # never hand /upload.jpg/x.php to PHP
+        include fastcgi_params;
+        # The resolved path, so that opcache notices when "current" points to a new release.
+        fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+        fastcgi_param DOCUMENT_ROOT $realpath_root;
+        fastcgi_param HTTP_PROXY "";
+{{- range .Headers }}
+        fastcgi_hide_header {{ .Name }};
+{{- end }}
+        fastcgi_pass {{ .PHPAddress }};
+    }
+{{- end }}

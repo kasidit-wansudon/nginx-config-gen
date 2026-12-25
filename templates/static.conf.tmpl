@@ -1,0 +1,23 @@
+{{ define "locations" }}
+    root {{ quote .Site.Root }};
+    index index.html;
+
+    location ~ /\.(?!well-known/) {
+        return 404;
+    }
+{{- if .Site.CacheMaxAge }}
+
+    # Pages name the assets to load, so they must stay fresh.
+    location ~* \.html?$ {
+        expires -1;
+        try_files $uri =404;
+    }
+{{- end }}
+
+    location / {
+{{- if .Site.CacheMaxAge }}
+        expires {{ .Site.CacheMaxAge }};
+{{- end }}
+        try_files $uri $uri/ =404;
+    }
+{{- end }}
